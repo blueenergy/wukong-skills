@@ -217,6 +217,7 @@ prerequisites:
   - `top_stocks` / `top_holders` 的 `hold_amount_yi` 为 `null` 时看 `price_missing=true`；退出股票看 `previous_hold_shares_yi` / `previous_hold_amount_yi`。金额变化含股价影响，增减持仍以 `change_ratio_pp` 为准。
   - `exited` / `top_exited_stocks` 只表示退出前十大流通股东，不等于清仓；可能是掉出前十，实际持仓可能仍低于阈值。
   - 口径必须写清：前十大流通股东、金额是下界、季报披露滞后；市值变化含股价影响，不能直接说成增减持金额。
+  - **社保含理事会战略持股，不能当成主动投资**：`全国社会保障基金理事会`（含「转持一户」）持有的农行/工行/交行/人保/京沪高铁等 8 只（2026Q3 合计 4,267 亿元）是财政部划转的战略股权，不是投资决策。它会让 `social_security` 的 `top_stocks` 排序失真；回答“社保在买什么 / 调仓方向”时只看 `new_stocks` / `exited_stocks` / `increased_stocks` / `decreased_stocks`，并注明主动组合口径（2026Q3 约 1,958 亿元 / 598 只，不含理事会）。
   - `hksc` 是北向通道，不是单一机构；`foreign` 等于 `foreign_bank + foreign_asset_manager`。
 - **智能选股（多条件财务筛选）**：调用 `mcp_wukong_quant_read_stock_screen`（底层已接入通用 ScreeningService；与 `run_stock_screen` 财务 ScreenSpec 等价）
   - 参数：`period`（YYYYMMDD 或 `latest`）、`filters`（JSON 字符串）、`report_type`（1累计/2单季，默认1）、`include_sw_industry`、`exclude_st`、`exclude_negative_base`、`sort_by`、`top_n`
