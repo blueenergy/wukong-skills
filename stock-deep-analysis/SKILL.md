@@ -1,7 +1,7 @@
 ---
 name: stock-deep-analysis
 description: A股个股深度分析 — 用 MCP read 工具独立取数，输出可追溯的多空逻辑、情景与反证；支持对话式追问。
-version: 1.0.0
+version: 1.1.0
 author: blueenergy
 license: MIT
 metadata:
@@ -34,7 +34,8 @@ prerequisites:
 | 估值 + 财务 | `stock_valuation_metrics` | `symbol` | PE/PB/PS/市值/股息率 + ROE/毛利率/净利率/增速/现金流；注意 `market.close` 可能为 null |
 | 同业比较 | `stock_industry_comparison` | `symbol`, `level=sw_l2` | 估值/财务分位、peer median、named peers |
 | 一致预期 | `stock_earnings_consensus` | `symbol`, `lookback_days=180` | 季度 EPS/净利/营收中位数、覆盖机构数 |
-| 价格快照 | `run_stock_screen` | `universe={"type":"manual","value":["600519.SH"]}`, `start/end`, `adjust=qfq`, `top_n=1` | 对 20/60/120 日各跑一次；返回 `return_pct` / `range_amplitude` / `peak_gain` / `drawdown_from_peak` / `peak_date` / `trough_date` / `latest_close` |
+| 日线 K 线 | `stock_kline` | `symbol`, `days=60`, `adjust=qfq` | 复权 OHLCV + MA5/10/20/60、区间高低/回撤、20/60 日收益、5/20 量比；带 `as_of` / `stale_days` / `is_historical` |
+| 区间快照（可选） | `run_stock_screen` | `universe={"type":"manual","value":["600519.SH"]}`, `start/end`, `adjust=qfq`, `top_n=1` | 需要跨 20/60/120 日区间指标时用；不是主数据源 |
 | 筹码 | `chip_monitor_latest` | `symbols`, `history=20`, `include_history=true` | `count=0` 时写「无筹码数据」，不要推断 |
 | 公司事件 | `corporate_events` | `symbol`, `from/to` 最近 90 天, `min_importance=2` | 分红/回购/减持/解禁/诉讼/业绩预告等 |
 | 指数相对强弱 | `index_kline` | `ts_codes=000300.SH,000905.SH,000852.SH`, `days=60` | 与个股区间收益对比；不要直接比较点位 |
@@ -57,8 +58,10 @@ prerequisites:
 
 - 每个数据块标注 `as_of`：价格最新交易日、财报期、估值交易日、筹码日、事件窗口、一致预期 lookback。
 - 价格最新日落后最新交易日超过 3 个交易日：明确写「价格数据 stale」，不要当成当日分析。
-- `run_stock_screen` 的 `adj_degraded=true` 表示复权回退；引用时标注。
-- `stock_valuation_metrics.market.close` 可能为 null；价格用 `run_stock_screen.latest_close`，不要用 null 推价格。
+- `stock_kline` 默认 60 日；需要更长历史才传 `days=120/250`，250 日可能触发 DSH spill。
+- `stock_kline` 的价格是复权口径，`volume`/`amount` 是原始口径；不要混用。`adj_degraded=true` 表示复权因子缺失、回退原始价，引用时必须标注；`adj_coverage` 是窗口内有复权因子的比例。
+- `stock_kline.is_historical=true` 时不要按 `stale_days` 标 stale——那是用户主动查历史；只有默认最新日查询才看 `stale_days > 3`。
+- `stock_valuation_metrics.market.close` 可能为 null；价格用 `stock_kline.summary.latest_close`，不要用 null 推价格。
 - `stock_earnings_consensus` 是卖方预测中位数，不是公司指引；覆盖机构数少时标注样本不足。
 - `corporate_events` 的 `importance` / `direction` 来自规则引擎，属于事件线索，不等于投资结论。
 - `chip_monitor_latest` 只对自选+持仓稳定覆盖；其他股票可能为空，这是数据覆盖问题，不是「没有筹码」。
@@ -71,7 +74,7 @@ prerequisites:
 3. **多空逻辑**：3–5 条；每条先给论点，再给数据。
 4. **反证与风险**：至少 2 条；写清「什么情况会推翻当前结论」。
 5. **情景**：base / bull / bear；每个情景给触发条件、关键假设、大致概率（定性）。
-6. **关键价位/风险**：只能用 `run_stock_screen` 的 `peak_high` / `latest_close` / `peak_date` / `trough_date` 做区间描述；**不要**编 MA、支撑位、阻力位。需要完整 K 线时明确说「当前工具集没有单股 K 线，只能给区间快照」。
+6. **关键价位/风险**：用 `stock_kline.summary` 的 `ma5/10/20/60`、`range_high/low`、`latest_close`、`drawdown_from_range_high_pct` 做区间与均线描述；写清「基于 60 日复权日线，不是精确预测」，不要给单点目标价。若 `stock_kline` 不可用，才退回 `run_stock_screen` 区间快照并标注缺口。
 7. **与历史报告的一致/分歧**：如果读了 `analysis_history`，列 1–3 条差异；没有就写「无历史报告」。
 8. **数据缺口**：缺失的工具/数据、stale 标记、样本不足。
 9. **置信度理由**：数据完整度 + 逻辑分歧度。
@@ -82,7 +85,7 @@ prerequisites:
 - **深析模式**：用户明确说「深度分析 / 完整报告 / 帮我系统看一下」才跑第一轮全清单；8–15 次工具调用，按 rubric 输出。
 - **追问**：复用会话上下文；只有新问题需要新数据时才再调工具；引用旧数据时重复 as_of。
 - **不要**把问答擅自升级成完整报告；也不要为了自检反复跑同一工具。
-- **停止规则**：拿到结论所需的最小数据集就停；不要为了「更完整」把 40 个工具全跑一遍。
+- **停止规则**：拿到结论所需的最小数据集就停；不要为了「更完整」把全部工具跑一遍。
 
 ## 禁止事项
 
