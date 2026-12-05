@@ -1,7 +1,7 @@
 ---
 name: stock-deep-analysis
 description: A股个股深度分析 — 用 MCP read 工具独立取数，输出可追溯的多空逻辑、情景与反证；支持对话式追问。
-version: 1.1.0
+version: 1.2.0
 author: blueenergy
 license: MIT
 metadata:
