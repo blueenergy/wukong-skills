@@ -52,7 +52,6 @@ prerequisites:
 | `market_summary` | 当日市场总结 | 用 `analysis_date` 对齐交易日 |
 | `ladder_daily` | 连板/情绪 | 只取摘要字段，不要整份塞进上下文 |
 | `market_events_weekly` | 未来事件 | 只取 importance ≥ 3 |
-| `stock_score_detail` | 六维评分 | **代码必须带后缀**（`600114.SH`） |
 | `stock_valuation_metrics` | 估值/财务 | 先看 `financial.indicator_period` 是否最新 |
 | `stock_industry_comparison` | 同业分位 | SW L2 可能过宽，只作粗参照 |
 | `earnings_signals` | 业绩预告/快报 | 0 条也是结论 |
@@ -66,7 +65,7 @@ prerequisites:
 1. **Preflight**：`date` 确认今天/最近交易日；快照是否存在且 `data_as_of` 对齐；MCP 3002 是否可达；个人化工具是否 401。
 2. **读快照**：优先 `portfolio_snapshot`，失败再退回本地 JSON；校验持仓数、权重和 ≈ 1、现金、`synced_at`；`total_asset=0` 时用 `market_value + cash` 并标注；逐条读 `data_quality.warnings`。
 3. **读 vault**：对每只持仓 grep 现有笔记与计划（`holdings/`、`research/`、`closed-lines`），把计划 ID/链接写进 artifact。
-4. **取数**：`market_summary`、`ladder_daily`、`market_events_weekly`；逐只 `stock_score_detail`；主仓 `stock_valuation_metrics` + `stock_industry_comparison`；可选 `earnings_signals`。
+4. **取数**：`market_summary`、`ladder_daily`、`market_events_weekly`；主仓 `stock_valuation_metrics` + `stock_industry_comparison`；可选 `earnings_signals`。
 5. **对账**：
    - 用 `volume_price` 的上一交易日收盘算个股当日盈亏与贡献，不要用 `trader_account_equity` 的行情直接当收盘。
    - `updated_at` 是 **UTC**，不是 CST；08:00 UTC = 16:00 CST。检查 `source_synced_at` / `source_synced_age_seconds`：source sync 在收盘前，这一行就不是收盘终值。
@@ -123,7 +122,6 @@ cost_usd:
 - [ ] `equity_history` 最新行 total 与 account 快照差异 > 0.5% 时标警（16:00 初值与最终 sync 的差）
 - [ ] `stock_valuation_metrics.financial.indicator_period` 是否最新报告期
 - [ ] `forward_pe` 的 consensus 是否在最新财报后更新
-- [ ] `stock_score_detail` 是否带 `.SH/.SZ`
 - [ ] 个人化工具是否 401
 - [ ] `earnings_signals` 是否 0 条
 - [ ] `financial_mainbz` 是否缺失（影响分部分析）

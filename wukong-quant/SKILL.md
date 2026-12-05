@@ -191,8 +191,6 @@ prerequisites:
   - 参数：`index_code`（hs300/a500/csi500/csi1000/star50，默认 hs300）、`top`（取前 N 名，默认 20）、`strategy`（balanced/aggressive/conservative）
   - 返回 `ranking` 列表，每条包含：`rank`、`symbol`、`name`、`industry`、`score`、六维子评分
   - 原文完整输出前 20 名，包含六维评分
-- **单股量化评分详情**：调用 `mcp_wukong_quant_read_stock_score_detail`，参数 `symbol`
-  - 返回：`composite_score`（三策略得分）、`cycle/value/fundamental/growth/technical/money_flow_score`（六维子分）
 - **单股科技估值结构化指标**：调用 `mcp_wukong_quant_read_stock_valuation_metrics`，参数 `symbol`
   - 返回：`market.ps_ttm/pe_ttm/pb/total_mv_wan`、`financial.revenue_growth_pct/rd_exp_yuan/gross_margin_pct/net_margin_pct/fcff_yuan`、`derived.rd_intensity_pct/fcff_margin_pct/rule_of_40_net_margin/rule_of_40_fcff_margin`
   - 缺失字段统一在 `missing` 中列出；输出时不要让 LLM 补数字

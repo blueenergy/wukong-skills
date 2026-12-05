@@ -49,7 +49,6 @@ prerequisites:
 | `mcp_wukong_quant_read_stock_valuation_metrics` | 首选。单股 PS、PE/PB、研发强度、毛利率、FCFF margin、收入增速、Rule of 40；含 `series`(近 N 期)、`quality`(利润/现金流/资产效率)、`derived`(含 `normalized_pe_ttm`/`profit_quality_alert`/`fcff_seasonality_note`/`peg_hist`/`forward_pe`/`forward_peg`/`forward_growth`)、`cash_flow`(EBITDA→OCF→FCF 多口径桥接+归因，含 `per_share`/`absolute_yi`/`bridge`/`note`)、`segments`/`segments_series`(分部占比与同比)、`valuation_percentiles`、`missing`/`missing_notes` 与 `data_quality`(缺失原因、影响指标、补数命令) |
 | `mcp_wukong_quant_read_stock_earnings_consensus` | 单股卖方一致预期。按预测财年(`quarter` 如 2025Q4)聚合净利/营收/EPS 中位数、评级分布、覆盖机构；用于替代「全年一致预期待确认」 |
 | `mcp_wukong_quant_read_stock_industry_comparison` | 单股同业横向比较。按 `sw_l2` 优先、缺失自动降级，返回 PE/PB/PS/**PEG**、市值、ROE、利润率、收入增速的同业中位数与分位；`named_peers` 给出点名同业并排(默认市值 Top N，传 `peer_symbols=603039.SH,600588.SH` 用指定名单，可跨行业)的 `pe_ttm/ps_ttm/peg/净利率/增速`；分位含自身，估值倍数/PEG 仅统计正值、财务指标含负值，`peer_percentile`/`peer_median` 为 null 时看 `sample_count` 与 `notes` |
-| `mcp_wukong_quant_read_stock_score_detail` | 单股六维评分，辅助判断成长/价值/基本面是否一致 |
 | `mcp_wukong_quant_read_analysis_history` | 历史深度分析，补充已有结论和风险 |
 | `mcp_wukong_quant_read_shenwan_index` | 申万行业 PE/PB 分位，提供行业估值背景 |
 | `mcp_wukong_quant_read_earnings_signals` | 业绩预告/快报/卖方评级异动 |
@@ -164,15 +163,14 @@ prerequisites:
 4. 检查 `segments_series` 分部同比与 `financial.invest_income_yuan`；投资收益占比过高时降权利润表口径。
 5. 调用 `mcp_wukong_quant_read_stock_earnings_consensus` 获取卖方一致预期（替代「全年预测待确认」）。
 6. 调用 `mcp_wukong_quant_read_stock_industry_comparison` 获取同业横向分位与 `named_peers` 并排（PS/PEG/PE）；用户点名了同业则传 `peer_symbols`，否则用默认市值 Top N。若 `peer_count` 太少或分位为 null，明确写样本不足。
-7. 调用 `mcp_wukong_quant_read_stock_score_detail` 和历史分析补充语境。
-8. 用「DCF de-weighting rules」判断 DCF 权重，引用 `cash_flow`（EBITDA/OCF/FCF 三口径 + `bridge` + `note`）说明现金流口径与负 FCF 归因，再结合 `derived.fcff_seasonality_note` 与具体期数/数值。
-9. 选择科技估值框架：
+7. 用「DCF de-weighting rules」判断 DCF 权重，引用 `cash_flow`（EBITDA/OCF/FCF 三口径 + `bridge` + `note`）说明现金流口径与负 FCF 归因，再结合 `derived.fcff_seasonality_note` 与具体期数/数值。
+8. 选择科技估值框架：
    - 收入高增长且利润未稳定：PS / EV-Sales / 增速-倍数匹配。
    - 已盈利且增长较快：PEG / PE 与增速交叉验证，优先用 `derived.forward_peg`（前瞻）与 `derived.peg_hist`（历史），并对照 `named_peers` 的同业 PEG。
    - 多业务线差异大：SOTP。优先用 `segments` 的真实分部收入占比；`segments.by_type` 为空或缺失时引用 `missing_notes.financial_mainbz` 标注分部收入缺口，仍须由研究员确认各分部利润与估值倍数。
    - 成熟现金流：DCF + 相对估值。
-10. 输出分级缺失清单（见下方三级标注）和研究员待确认假设；缺失清单只能来自 `data_quality.items[].must_fix=true` 与必要的 `missing_notes`，不得从模板或任意 null 字段自行生成。
-11. 政策风险不在本 skill 范围内：若标的政策敏感（如半导体/创新药/新能源），提示由 `policy_risk` skill 单独梳理，不要在估值包内用模型记忆补政策结论。
+9. 输出分级缺失清单（见下方三级标注）和研究员待确认假设；缺失清单只能来自 `data_quality.items[].must_fix=true` 与必要的 `missing_notes`，不得从模板或任意 null 字段自行生成。
+10. 政策风险不在本 skill 范围内：若标的政策敏感（如半导体/创新药/新能源），提示由 `policy_risk` skill 单独梳理，不要在估值包内用模型记忆补政策结论。
 
 ## Missing-item labeling (三级标注)
 
@@ -220,7 +218,6 @@ prerequisites:
 | 分部收入 | `[stock_valuation_metrics: segments.by_type.P.items[i].字段名]` |
 | 数据质量/补数命令 | `[stock_valuation_metrics: data_quality.items[i].repair_command]` |
 | 同业横向比较 | `[stock_industry_comparison: metrics.路径]` |
-| 评分工具 | `[stock_score_detail: 字段名]` |
 | 历史分析 | `[analysis_history: 字段名]` |
 | 行业估值分位 | `[shenwan_index: 字段名]` |
 | 模型判断 | `[模型推断]` |
