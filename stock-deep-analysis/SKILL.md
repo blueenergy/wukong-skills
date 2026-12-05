@@ -1,7 +1,7 @@
 ---
 name: stock-deep-analysis
 description: A股个股深度分析 — 用 MCP read 工具独立取数，输出可追溯的多空逻辑、情景与反证；支持对话式追问。
-version: 1.2.0
+version: 1.3.0
 author: blueenergy
 license: MIT
 metadata:
@@ -97,6 +97,12 @@ prerequisites:
   "horizon": "中线",
   "verdict": "偏多",
   "confidence": "medium",
+  "thesis_status": "active",
+  "valid_until": "20261212",
+  "next_check": "2026-12-12 收盘后复核 Q4 订单与价格",
+  "supersedes": "",
+  "durable_logic": ["高端白酒品牌力与渠道控制仍强"],
+  "time_sensitive_facts": ["PE_TTM 23.02x（20261204）", "60 日收益 +16.49%"],
   "summary": "均线多头排列，60 日收益 +16.49%，量比 1.06；示例数据仅用于展示 memo 结构。",
   "key_facts": ["[stock_kline:20261204] MA20 1458.62 / MA60 1362.06", "[stock_kline:20261204] 60 日收益 +16.49%"],
   "scenarios": {"base": "...", "bull": "...", "bear": "..."},
@@ -110,6 +116,12 @@ prerequisites:
 ```
 
 - `symbol` 尽量带 `.SH/.SZ/.BJ` 后缀；`verdict` 用「偏多 / 中性 / 偏空」；`confidence` 用 high/medium/low。
+- `thesis_status`：active / invalidated / closed。证伪或关闭时写清原因；collector 会把它作为当前 thesis 状态。
+- `valid_until`：YYYYMMDD。过了这一天，memo 里的 `time_sensitive_facts` 必须重新核验，不能当当前事实。
+- `next_check`：下次复核的日期或触发条件（如「跌破 1458 后复盘」）。
+- `supersedes`：本次深析取代的上一份 memo 文件名；不知道就留空，collector 会按同股票上一份 memo 自动补。
+- `durable_logic`：2–4 条能活几周的逻辑（行业格局、护城河、管理层）；`time_sensitive_facts`：3–6 条明天就会变的事实（价格、估值、事件），必须带 as_of。
+- 旧 memo 不要删；新 memo 通过 `supersedes` 取代旧 memo，历史保留审计。
 - 不写持仓、账户、密钥、手机号等个人数据；memo 只放分析结论与工具来源。
 - 用 `write` 工具写 UTF-8 JSON；不要用 shell heredoc 拼大段中文。
 - 文件写失败时，在对话里明确说「memo 写回失败」并给出路径，不要静默跳过。
