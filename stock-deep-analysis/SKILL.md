@@ -79,6 +79,41 @@ prerequisites:
 8. **数据缺口**：缺失的工具/数据、stale 标记、样本不足。
 9. **置信度理由**：数据完整度 + 逻辑分歧度。
 
+## 深析产物写回（必做）
+
+深析模式结束时，除了对话里的结论，**必须**写一份 JSON memo：
+
+`/workspace/analysis-memos/<symbol>-<YYYYMMDD-HHMMSS>.json`
+
+问答模式不写。目录不存在就先建。字段：
+
+```json
+{
+  "schema_version": 1,
+  "symbol": "600114.SH",
+  "stock_name": "东睦股份",
+  "generated_at": "2026-12-05T03:30:00Z",
+  "as_of": "20261204",
+  "horizon": "中线",
+  "verdict": "偏空",
+  "confidence": "medium",
+  "summary": "一句话结论",
+  "key_facts": ["[stock_kline:20261204] 60 日收益 -38.15%"],
+  "scenarios": {"base": "...", "bull": "...", "bear": "..."},
+  "triggers": ["..."],
+  "invalidation": ["..."],
+  "counter_evidence": ["..."],
+  "key_levels": {"ma20": 18.62, "range_high": 30.25, "range_low": 15.38},
+  "data_gaps": ["无分钟线"],
+  "sources": [{"tool": "stock_kline", "as_of": "20261204"}]
+}
+```
+
+- `symbol` 尽量带 `.SH/.SZ/.BJ` 后缀；`verdict` 用「偏多 / 中性 / 偏空」；`confidence` 用 high/medium/low。
+- 不写持仓、账户、密钥、手机号等个人数据；memo 只放分析结论与工具来源。
+- 用 `write` 工具写 UTF-8 JSON；不要用 shell heredoc 拼大段中文。
+- 文件写失败时，在对话里明确说「memo 写回失败」并给出路径，不要静默跳过。
+
 ## 对话模式
 
 - **问答模式（默认）**：1–3 次工具调用，10–30 秒内回答；不写文件、不建目录。用户问「为什么跌」「估值贵不贵」时直接回答。
