@@ -167,6 +167,9 @@ prerequisites:
 
 > **注意**：以上个人化工具均需在 MCP headers 中设置 `X-User-Token`。若未设置或 token 已过期，工具会返回 401 错误并提示重新登录。
 
+- **数据目录**：用户问「系统里有哪些数据 / 这个集合是做什么的 / 字段含义 / 谁在用 / 能不能删」时，先调用 `mcp_wukong_quant_read_data_catalog_search`（参数 `q`、`database`、`status`、`limit`）或 `mcp_wukong_quant_read_data_catalog_entry`（参数 `key`，完整 `db.collection` 或唯一集合名）；不要凭记忆回答。
+  - `data_catalog_entry` 默认隐藏 `admin_only` 集合；确需查看时显式传 `include_admin_only=true`。
+  - 运行态（文档数/大小/最新日期）来自夜间快照，不承诺实时；回答时带上 `captured_at`。
 - **查历史**：调用 `mcp_wukong_quant_read_analysis_history`，参数 `symbol`
 - **连板天梯**：调用 `mcp_wukong_quant_read_ladder_daily`
 - **涨停分析**：调用 `mcp_wukong_quant_read_ladder_narrative`（可选参数 `date=YYYYMMDD`，默认最新）
