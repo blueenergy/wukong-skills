@@ -1,7 +1,7 @@
 ---
 name: model-training-diagnosis
-description: 诊断模型工厂训练任务并协助创建/重训训练计划：读取 walk-forward 每折结果、晋升门禁、跨池上下文与模型注册表，归因未过线原因；根据额度/数据覆盖/已有任务智能选择参数，经 prepare/submit 两段式显式确认后创建训练任务。需 wukong-quant-read 与 wukong-quant-research-actions MCP。
-version: 1.2.1
+description: 诊断模型工厂训练任务并协助创建/重训训练计划：读取 walk-forward 每折结果、晋升门禁、跨池上下文与模型注册表，归因未过线原因；根据额度/数据覆盖/已有任务智能选择参数，经 prepare/submit 两段式显式确认后创建训练任务；管理员还可登记 shadow profile 并进入 Shadow。需 wukong-quant-read 与 wukong-quant-research-actions MCP。
+version: 1.3.0
 author: blueenergy
 license: MIT
 metadata:
@@ -27,6 +27,7 @@ prerequisites:
 | 训练失败了 / 卡在 running | 先看 `model_training_result` 的 status / error_message，再决定是否需要诊断 |
 | 帮我训练一个模型 / 帮我选参数创建任务 / 直接跑一个新任务 | 走“创建训练任务”流程（prepare → 用户确认 → submit） |
 | 帮我换新版本/重训 | 先诊断来源任务，再走创建流程（新 model_id） |
+| 登记 shadow / 挂入 Shadow 运行 / 开启影子 | 管理员才可走“Shadow 登记与晋升”流程（prepare → 用户确认 → submit） |
 
 ## 工具
 
@@ -42,12 +43,14 @@ prerequisites:
 | `model_training_snapshots` | 已登记数据快照（指数、日期范围、行数） |
 | `model_registry_entry` | 当前用户任务关联模型的注册表状态/验证/健康，含 `effective_promotion` 与 `promotion_context` |
 
-### 写入（wukong-quant-research-actions，仅创建流程使用）
+### 写入（wukong-quant-research-actions，仅创建/晋升流程使用）
 
 | 工具 | 用途 |
 |------|------|
 | `prepare_model_training_job` | 校验计划并返回 `prepare_id`、规范化 `spec`、`feasibility`、`warnings`、`quota`；**不创建任务、不扣额度** |
 | `submit_model_training_job` | 消费 `prepare_id` 并创建任务；必须用户明确确认后才传 `confirmed=true`；单次使用、绑定当前用户、消耗一次 `model-training` 周额度 |
+| `prepare_model_shadow_profile` | **仅管理员**。校验 `effective_promotion.passed=true`（group 级）、来源训练任务的 artifact、profile/prediction_set 冲突与 canonical 快照；返回 `prepare_id`、`spec`、`preview`、`warnings`；**不写库** |
+| `submit_model_shadow_profile` | **仅管理员**。消费 `prepare_id`，创建 active shadow `prediction_sets` 与 `model_shadow_profiles`，并走审计生命周期 `research → validated → shadow`（或 `validated → shadow`）；必须用户明确确认后才传 `confirmed=true` |
 
 先读只读知识：
 - 训练协议与门禁：`/workspace/system/knowledge/curated/model-training-protocol.md`
@@ -216,9 +219,52 @@ prerequisites:
 4. **等待用户明确说“确认/提交/可以跑”**。只有用户确认后才调用 `submit_model_training_job(prepare_id, confirmed=true)`。不得在用户未确认时调用，也不得用 `confirmed=true` 试探。
 5. submit 成功后向用户报告 `job_id`、任务名、关键参数、`spec.model_id` 与剩余额度；告诉用户可以用 `model_training_result(job_id, include_folds=false)` 轮询，完成后让我继续诊断——**后续不要让用户回报 `model_id`**：用户回来说“跑完了/看结果”时，按诊断流程第 1 步用 `model_training_jobs` 自己找到该任务及其 `params.model_id`，再查 `model_training_result` 与 `model_registry_entry(model_id)`。若 submit 报 prepare 过期/已用，重新 prepare 并再次确认，不要重放旧 prepare。
 
+## Shadow 登记与晋升流程（admin only）
+
+用户要求“登记 shadow profile / 挂入 Shadow 运行 / 开启影子”时使用。**必须先检查当前用户权限**：
+服务端会拒绝非管理员（403 `admin access required`）；若被拒，明确告诉用户需要管理员账号
+（管理员在模型工厂或由管理员账号登录 DSH 操作），不要绕过或建议改库。
+
+当用户只说“模型训练完了，下一步呢”且模型已通过 `effective_promotion` 但还没有 shadow profile 时，
+可先说明下一步需要管理员登记；若当前是管理员且用户确认要推进，再走本流程。
+
+### 1. 先只读确认
+
+- 用 `model_training_jobs` / `model_registry_entry(model_id)` 确认：
+  - `effective_promotion.passed=true` 且 `scope=group`（未通过不能进 Shadow；缺另一池先补池）；
+  - `state` 为 `research` 或 `validated`（`retired`/`rejected`/`live` 不适用）；
+  - `shadow_profiles` 为空，且没有已启用的同模型 profile；`prediction_sets` 无多个 active shadow set；
+  - 来源训练任务已完成且有 `artifact_uri`。
+- 不要先问用户 `model_id`；按诊断流程第 1 步自查。
+
+### 2. prepare → 展示 → 确认 → submit
+
+1. 调 `prepare_model_shadow_profile({model_id, profile_id?, prediction_set_id?, source_job_id?, use_saved_artifact?, reason?})`：
+   - `profile_id` 可省略：默认由 `model_id` 去掉 `research-`/`promo-` 前缀生成（应包含指数，如
+     `hs300-clean-raw5-20261219`）；`prediction_set_id` 默认 `ps-shadow-<model_id>`。
+   - `source_job_id` 可省略：自动选 linked 的最新 completed 且有 artifact 的任务。
+   - 返回 `prepare_id`、`spec`、`preview`（`profile`、`prediction_set`、`shadow_params`、
+     `effective_promotion`、`transitions`、`warnings`），**此时不写库**。
+2. 用用户能看懂的话展示 preview：
+   - 模型、`effective_promotion`（group passed）、来源任务与 artifact；
+   - 将创建/复用的 `profile_id`、`prediction_set_id`；
+   - 状态转换（`research → validated → shadow`，或 `validated → shadow`）与审计 actor `dsh:<用户名>`；
+   - `warnings`（如 profile_id 未带指数、canonical 快照落后 1–3 天）。
+3. **等待用户明确说“确认/登记/提交/可以挂 Shadow”**。只有用户确认后才调用
+   `submit_model_shadow_profile(prepare_id, confirmed=true)`；不得在未确认时调用。
+4. submit 成功后报告 `model_id`、`state=shadow`、`profile_id`、`prediction_set_id`、`actions`
+   与 `effective_promotion`。提醒：预测由工作日 20:00 `shadow_loop` 生成，届时
+   `prediction_sets` / `health` 才会出现实际预测与健康状态；可再用 `model_registry_entry(model_id)` 复核。
+5. 若 submit 报 prepare 过期/已用或冲突（例如已有 enabled profile / 模型状态已变），
+   重新只读核对后重新 prepare 并再次确认，不要重放旧 prepare。
+
 ## 硬约束
 
 - 诊断只读：诊断时不创建/重训/删除任务，不改注册表状态。
+- Shadow 登记/晋升工具仅管理员可用；非管理员 403 时如实告知，不要建议改库、手工补历史
+  result 或绕过权限。
+- Shadow 登记只能用于 `effective_promotion.passed=true`（group 级）且来源任务有 artifact 的模型；
+  不能把未过门禁的模型挂入 Shadow。
 - 能通过 `model_training_jobs` / `model_training_result` / `model_registry_entry` 查到的
   `job_id`、`model_id` 自己查，不要先让用户提供；查不到或确有不唯一时再问。
 - 晋升结论只读 `promotion_context.effective` / `effective_promotion`；不要把旧
