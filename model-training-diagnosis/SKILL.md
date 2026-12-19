@@ -1,65 +1,78 @@
 ---
 name: model-training-diagnosis
-description: 诊断模型工厂训练任务：读取 walk-forward 每折结果、晋升门禁、跨池上下文与模型注册表，归因未过线原因，交互式澄清后给出按优先级排序的下一步实验建议。需 wukong-quant-read MCP。
-version: 1.0.0
+description: 诊断模型工厂训练任务并协助创建/重训训练计划：读取 walk-forward 每折结果、晋升门禁、跨池上下文与模型注册表，归因未过线原因；根据额度/数据覆盖/已有任务智能选择参数，经 prepare/submit 两段式显式确认后创建训练任务。需 wukong-quant-read 与 wukong-quant-research-actions MCP。
+version: 1.1.0
 author: blueenergy
 license: MIT
 metadata:
   hermes:
-    tags: [quant, ml, model-training, diagnosis, walk-forward, A-share, MCP, wukong]
+    tags: [quant, ml, model-training, diagnosis, creation, walk-forward, A-share, MCP, wukong]
 prerequisites:
-  mcp_servers: [wukong-quant-read]
+  mcp_servers: [wukong-quant-read, wukong-quant-research-actions]
 ---
 
-# 模型训练诊断（Model Factory Coach）
+# 模型训练诊断与创建（Model Factory Coach）
 
-用户不会看 `fold_reports` / 门禁阈值 / 跨池规则时，用这个 skill 把一次训练任务讲清楚：
-**为什么没过线、哪个证据最可信、下一步只改哪一个变量**。你是诊断顾问，不是自动调参器。
+用户不会看 `fold_reports` / 门禁阈值 / 跨池规则，也不知道怎么选训练参数时，用这个 skill：
+**把一次训练任务讲清楚为什么没过线、下一步只改哪一个变量**；或在用户明确要跑新任务时，
+**根据数据覆盖、额度与历史结果选出一组合理参数，两段式确认后创建训练任务**。
 
 ## 触发词
 
 | 说法 | 动作 |
 |------|------|
-| 模型工厂诊断 / 帮我看看这个训练任务 | 走下面的完整流程 |
-| 为什么没过线 / IC 怎么这么低 / 过拟合了吗 | 同上，重点看 gate reason + 逐折对比 |
-| 怎么调参 / 下一步试什么 / 换个池子行不行 | 同上，输出参数 diff 与实验顺序 |
+| 模型工厂诊断 / 帮我看看这个训练任务 | 走下面的诊断流程 |
+| 为什么没过线 / IC 怎么这么低 / 过拟合了吗 | 诊断流程，重点看 gate reason + 逐折对比 |
+| 怎么调参 / 下一步试什么 / 换个池子行不行 | 诊断流程，输出参数 diff 与实验顺序 |
 | 训练失败了 / 卡在 running | 先看 `model_training_result` 的 status / error_message，再决定是否需要诊断 |
-| 帮我直接跑一个新任务 | V1 只读，不能创建任务；给参数建议并指路模型工厂 |
+| 帮我训练一个模型 / 帮我选参数创建任务 / 直接跑一个新任务 | 走“创建训练任务”流程（prepare → 用户确认 → submit） |
+| 帮我换新版本/重训 | 先诊断来源任务，再走创建流程（新 model_id） |
 
-## 工具（只读）
+## 工具
 
-只用下面 5 个 MCP 工具，**不要**用 `execute_code` / `terminal` / `curl` 直连 API，也不要访问 Mongo / S3：
+### 只读（wukong-quant-read）
+
+只用下面 5 个只读 MCP 工具，**不要**用 `execute_code` / `terminal` / `curl` 直连 API，也不要访问 Mongo / S3：
 
 | 工具 | 用途 |
 |------|------|
-| `model_training_options` | 可用指数池/模型类型/数据源/默认窗口/门禁阈值/特征集/本周额度 |
-| `model_training_jobs` | 当前用户训练任务列表，定位 `job_id` |
+| `model_training_options` | 可用指数池/模型类型/数据源/默认窗口/门禁阈值/特征集/本周额度；含 `dsh_creation`（默认值、并发上限、最少交易日公式）、`production_data_availability`（最新/可用交易日）、`active_jobs` |
+| `model_training_jobs` | 当前用户训练任务列表，定位 `job_id`、检查是否重复/在跑 |
 | `model_training_result` | 单个任务的 params、每折结果、promotion context、关联注册表 |
 | `model_training_snapshots` | 已登记数据快照（指数、日期范围、行数） |
 | `model_registry_entry` | 当前用户任务关联模型的注册表状态/验证/健康 |
+
+### 写入（wukong-quant-research-actions，仅创建流程使用）
+
+| 工具 | 用途 |
+|------|------|
+| `prepare_model_training_job` | 校验计划并返回 `prepare_id`、规范化 `spec`、`feasibility`、`warnings`、`quota`；**不创建任务、不扣额度** |
+| `submit_model_training_job` | 消费 `prepare_id` 并创建任务；必须用户明确确认后才传 `confirmed=true`；单次使用、绑定当前用户、消耗一次 `model-training` 周额度 |
 
 先读只读知识：
 - 训练协议与门禁：`/workspace/system/knowledge/curated/model-training-protocol.md`
 - 已关闭的线：`/workspace/system/knowledge/generated/core/closed-lines.md`
 - 统计纪律：`/workspace/system/knowledge/generated/methodology/statistical-evidence-of-edge.md`
 
-## 流程
+## 通用第一步：读 options 与知识
 
-### 1. 先读 options 与知识
-
-调 `model_training_options`，记住本次会话的：
+每次会话先调 `model_training_options`，记住：
 - 门禁阈值：`min_walk_forward_folds=3`、`min_universes=2`、`permutation_p_max=0.05`；
 - `min_effective_purge_days=21`（label horizon 20 + 1），`purge_days` 即使填 0 也会被 worker 抬到 21；
-- 当前用户 `quota.remaining`（只用于告诉用户建议要排期，不会消耗额度）。
+- `quota.remaining` 与 `active_jobs`（创建会消耗额度，并发上限 `dsh_creation.max_running_jobs`=2）；
+- `production_data_availability.latest_trade_date`（选 `end_date` 的依据）；
+- `dsh_creation.min_dates_formula = train_days + max(purge_days, 21) + 3 * test_days`。
 
-### 2. 定位任务
+## 诊断流程
+
+### 1. 定位任务
 
 - 用户给了 `job_id` 就直接用；只给了名字或“最近那个”就先调 `model_training_jobs` 列出再确认。
 - `job_id` 在界面可能只显示前 8 位；前缀不匹配就列出来让用户确认，不要猜。
 - 未完成的任务（`pending` / `running`）：只说明当前状态，不要分析不存在的指标。
 - `failed`：原样转述 `error_message`，判断是参数/数据/环境错误；不要建议自动重跑。
 
-### 3. 取完整证据
+### 2. 取完整证据
 
 调 `model_training_result(job_id)`（默认含 `fold_reports`）。先确认这四块都存在：
 
@@ -68,13 +81,13 @@ prerequisites:
 3. `promotion_context.single_pool` 与 `promotion_context.group`：单池门禁与同配方跨池晋升。
 4. `registry`：若 `params.model_id` 已注册，看 `state`、`latest_validation`、`operational_gate`、`health`。
 
-### 4. 归因：先看 gate reason，再看逐折
+### 3. 归因：先看 gate reason，再看逐折
 
 `promotion_context.single_pool`（或 `result.promotion`）的 `reason` 是第一诊断入口：
 
 | reason | 含义 | 优先排查 | 可行下一步（每次只动一个变量） |
 |---|---|---|---|
-| `insufficient_walk_forward_folds` | 有效折数 < 3 | `fold_reports` 数量、日期跨度 vs `train_days + test_days + purge`、快照覆盖范围 | 延长 `start_date` / `end_date`（先查 `model_training_snapshots` 覆盖），或缩短 `train_days` / `test_days`；不要降 `purge` 到 21 以下 |
+| `insufficient_walk_forward_folds` | 有效折数 < 3 | `fold_reports` 数量、日期跨度 vs `train_days + test_days + purge`、快照覆盖范围；`synthetic` 只有约 30 个交易日，必然 0 折 | 改用 `production_scores` 或覆盖更长的 `snapshot_id`，并确保交易日 ≥ `train + 有效 purge + 3*test`；不要降 `purge` 到 21 以下 |
 | `no_ic` | 没有折产出有效 `mean_ic` | 是否所有折都被跳过；标签/特征是否全缺；`start_date`/`end_date`/快照是否错配 | 换有覆盖的 `snapshot_id` 或日期；确认 `data_source` 与 `feature_names`；先修数据再谈模型 |
 | `ic_below_baseline` | 模型 `mean_ic ≤ 0` 或低于规则基线 | 逐折 model vs baseline；是否少数折拉高均值；`n_days` 是否太少；`model_kind`/正则/特征集 | 见下方“IC 诊断树” |
 | `insufficient_universes` | 单池已过，双池需要 ≥2 个指数池同 recipe 通过 | `promotion_context.group.members` 是否只有本池；其它池是否跑过同 recipe | 保持 `model_kind`/`train_days`/`test_days`/`purge_days` 不变，换第二个指数池再训一次；先查 group 已有成员避免重复 |
@@ -93,14 +106,14 @@ prerequisites:
 
 **双池晋升提醒：** `group` 的同配方匹配只覆盖 `model_kind` / `train_days` / `test_days` / `purge_days` / `code_version`，**不包含** `feature_names` / `model_params` / 日期。看 `members` 时不要把“同配方”当成“同特征同参数”；如果 members 里已有别的池，直接复用其成功配方，而不是再造一个新配方。
 
-### 5. 需要时再问（最多 2 个问题）
+### 4. 需要时再问（最多 2 个问题）
 
 只有信息不足才问，不要审问用户。常见需要确认的：
 - 目标是“尽快过线”还是“做研究验证/判断这条线是否值得继续”？
 - 是否允许改指数池、日期范围、特征集？本周额度是否紧张？
 - 用户是否已经跑过某个变体（先查 `model_training_jobs`，能查到就别问）。
 
-### 6. 输出模板
+### 5. 输出模板
 
 按这个顺序，先结论后展开：
 
@@ -108,18 +121,60 @@ prerequisites:
 2. **证据**：列出关键数字（折数、model/baseline mean_ic、permutation_p、日期跨度、params 关键字段），每个数字必须来自工具结果。
 3. **归因**：2–3 条按概率排序的假设，每条写“支持证据 / 反证 / 如何验证”；不要把推断写成事实。
 4. **下一步实验（1–3 个，按优先级）**：每个给具体参数 diff（只改一个变量）、预期通过信号、如果失败说明什么。
-   - 涉及 UI 可改字段（`index_code` / `model_kind` / `data_source` / 快照 / 日期 / `train_days` / `test_days` / `purge_days`）：告诉用户在模型工厂「新建训练 / 重训新版本 / 加载原参数」里怎么填。
+   - 涉及 UI 可改字段：告诉用户在模型工厂「新建训练 / 重训新版本 / 加载原参数」里怎么填。
    - 涉及 `feature_names` / `model_params` / `label_col`：新建 API 与抽屉「高级」区已支持，给出可直接填写的值。
-   - V1 只读：**不要声称已经提交任务**；告诉用户提交后会消耗每周额度。
+   - 用户若想直接执行，转到“创建训练任务”流程：先 `prepare` 展示 spec，等用户明确确认后再 `submit`；**不要**在诊断过程中自动创建任务。
 5. **写 memo**（如果用户希望后续追问）：保存到
    `/workspace/knowledge/research/model-training/<job_id>-<YYYYMMDD>.md`，
    内容含 job_id、结论、证据数字、建议实验与失效条件。不要覆盖无关文件。
 
+## 创建训练任务流程（两段式确认）
+
+用户说“帮我训练/跑一个/选参数创建”时使用。**只能**通过 `prepare_model_training_job` → 用户确认 → `submit_model_training_job` 创建。
+
+### 1. 先收集上下文（只读）
+
+- `model_training_options`：额度、并发、`production_data_availability`、`dsh_creation`、`feature_sets`、`model_param_rules`。
+- `model_training_jobs`（最近 20 条）：避免重复任务；优先复用已过线或最接近过线的 recipe。
+- `model_training_snapshots`（按目标 `index_code`）：若已有覆盖充分的快照，优先用 `snapshot_id`，避免每次现场重建面板。
+- `closed-lines.md`：不要创建已关闭的研究线。
+
+### 2. 智能选择参数
+
+1. **数据源**：
+   - 默认 `data_source=production_scores` + `start_date` / `end_date`；或 `snapshot_id`（服务端自动解析 `parquet_path`、指数与日期覆盖）。
+   - **不要传 `synthetic`**：DSH 创建会直接拒绝（合成面板只有约 30 个交易日，结构上不可能产出 3 折）；如果用户坚持只做管道 smoke test，请其到模型工厂 UI/API 手动创建。
+2. **日期与窗口**：
+   - 必须满足交易日数量 ≥ `train_days + max(purge_days, 21) + 3 * test_days`，才可能产出 3 折（默认 60/20/60 → ≥180 个交易日，约 9 个月；建议给 2–3 年数据以提高折数与稳定性）。
+   - `end_date` 优先取 `production_data_availability.latest_trade_date` 或更早；不要超过最新可用交易日。
+   - 若用户要求很短的区间，调整 `start_date`/窗口，使 prepare 的 `feasibility.structurally_feasible=true`；不要靠反复 `prepare` 碰运气。
+3. **模型与特征**：
+   - 先选 `ridge`（或 `rule_baseline` 作为基线）建立可解释基线；只有用户明确要非线性/已有证据时才用 `lightgbm`，并给保守参数（如 `num_leaves` 15–31、`learning_rate` 0.03–0.05、`num_boost_round` 50–100）。
+   - `feature_names` 优先从 `feature_sets.raw`（10 个量价/筹码）或 `legacy`（19 个）选取；研发增量时一次只加/减一个特征并在说明里写清假设。
+   - `model_params` 必须符合 `model_param_rules`；不要为了过线堆参数；`label_col` 固定 `label_fwd_20d`。
+4. **注册表字段**：
+   - `model_id` 可选；若填写必须是**未使用过的新版本 id**（重复会被 409 拒绝）；`family_id` 用于把同一研究线的版本归族。
+   - 想跑双池晋升时，说明需要同一 recipe（`model_kind` / `train_days` / `test_days` / `purge_days` 一致）在 ≥2 个指数池各跑一个任务；当前一次 prepare 只创建一个池，第二池可在用户同意后再走一遍流程。
+5. **并发与额度**：`active_jobs >= 2` 会被 429 拒绝；本周额度不足会被 429 拒绝。prepare 只检查不扣额度，submit 才扣一次。
+
+### 3. prepare → 展示 → 确认 → submit
+
+1. 调用 `prepare_model_training_job(plan)`；它返回 `prepare_id`、`spec`、`feasibility`、`warnings`、`quota`，**此时没有创建任务**。
+2. 用用户能看懂的话展示：
+   - 做什么（指数池/模型/数据源或快照/日期范围/窗口/特征/关键参数/model_id）；
+   - `feasibility`：可用交易日、预估折数、是否满足 ≥3 折；
+   - `warnings`（如 end_date 超过最新数据、未知特征、purge 被抬高）；
+   - 会消耗 1 次 `model-training` 周额度、当前剩余额度。
+3. 如果 `warnings` 暴露了明显问题（如日期覆盖不够、未知特征），先调整计划重新 prepare，不要带警告硬提交。
+4. **等待用户明确说“确认/提交/可以跑”**。只有用户确认后才调用 `submit_model_training_job(prepare_id, confirmed=true)`。不得在用户未确认时调用，也不得用 `confirmed=true` 试探。
+5. submit 成功后向用户报告 `job_id`、任务名、关键参数与剩余额度；告诉用户可以用 `model_training_result(job_id, include_folds=false)` 轮询，完成后让我继续诊断。若 submit 报 prepare 过期/已用，重新 prepare 并再次确认，不要重放旧 prepare。
+
 ## 硬约束
 
-- 只读：不创建/重训/删除任务，不改注册表状态，不调用任何写接口。
+- 诊断只读：诊断时不创建/重训/删除任务，不改注册表状态。
+- 创建只走 `prepare_model_training_job` → 用户显式确认 → `submit_model_training_job(confirmed=true)`；服务端会拒绝未确认提交。
+- DSH 创建不接受 `synthetic`；不要建议用它作为研究结论。
 - 不编造数字、字段或工具返回；工具失败就报告工具名、参数和错误。
 - 输出是 **candidate 诊断与假设**，不是已验证 alpha；不要承诺实盘收益。
-- 重开任何假设前先读 `closed-lines.md`；不要用调参把不显著的结果“救”到显著。
-- 不要把 `data_source=synthetic` 的结果当成真实研究结论。
-- 不暴露 token、密钥、数据库连接信息；不绕过 MCP 直连内部 API。
+- 重开任何假设前先读 `closed-lines.md`；不要用调参把不显著的结果“救”到显著（p-hacking）。
+- 不暴露 token、密钥、数据库连接信息；不绕过 MCP 直连内部 API，不访问 Mongo/S3。
