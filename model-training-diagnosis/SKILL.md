@@ -1,7 +1,7 @@
 ---
 name: model-training-diagnosis
 description: 诊断模型工厂训练任务并协助创建/重训训练计划：读取 walk-forward 每折结果、晋升门禁、跨池上下文与模型注册表，归因未过线原因；根据额度/数据覆盖/已有任务智能选择参数，经 prepare/submit 两段式显式确认后创建训练任务。需 wukong-quant-read 与 wukong-quant-research-actions MCP。
-version: 1.2.0
+version: 1.2.1
 author: blueenergy
 license: MIT
 metadata:
@@ -85,6 +85,19 @@ prerequisites:
 
 - 用户给了 `job_id` 就直接用；只给了名字或“最近那个”就先调 `model_training_jobs` 列出再确认。
 - `job_id` 在界面可能只显示前 8 位；前缀不匹配就列出来让用户确认，不要猜。
+- **自己查 `model_id`，不要先问用户**（用户说“训练跑完了 / 看下新模型 / 查注册表 / 下一步做什么”时）：
+  1. 调 `model_training_jobs(limit=20)` 找最近一条 `completed` 且属于当前用户的任务；
+     从 `params.model_id`（或返回里的 `model_id`）读取模型 id；任务列表有歧义（多条新完成）时
+     优先用户点名的任务/名字，其次最新的。
+  2. 调 `model_training_result(job_id, include_folds=false)` 确认 `status=completed`、
+     `params.model_id` 与 `registry` 是否非空，并读取 `promotion_context.effective`。
+  3. 若 `model_id` 非空，再调 `model_registry_entry(model_id)` 查 `state`、`latest_validation`、
+     `effective_promotion`、`health`。
+  - **只有以下情况才问用户**：`params.model_id` 为空（该任务未注册，告知需要带 `model_id` 重训新版本，
+    不要让用户去 UI“补注册”，也不要建议改库/改历史结果）；用户给的 `model_id` 不存在或含糊；
+    多个候选无法判断；任务不是当前账号创建的（用户隔离查不到，请用户给 `job_id` 或 `model_id`）。
+  - 如果 `params.model_id` 为空，明确说：worker 不会为该任务创建注册表条目，界面也没有“补注册”按钮；
+    要进入注册表/Shadow 需用带指数前缀的新 `model_id` 重训新版本。
 - 未完成的任务（`pending` / `running`）：只说明当前状态，不要分析不存在的指标。
 - `failed`：原样转述 `error_message`，判断是参数/数据/环境错误；不要建议自动重跑。
 
@@ -201,11 +214,13 @@ prerequisites:
    - 会消耗 1 次 `model-training` 周额度、当前剩余额度。
 3. 如果 `warnings` 暴露了明显问题（如日期覆盖不够、未知特征），先调整计划重新 prepare，不要带警告硬提交。
 4. **等待用户明确说“确认/提交/可以跑”**。只有用户确认后才调用 `submit_model_training_job(prepare_id, confirmed=true)`。不得在用户未确认时调用，也不得用 `confirmed=true` 试探。
-5. submit 成功后向用户报告 `job_id`、任务名、关键参数与剩余额度；告诉用户可以用 `model_training_result(job_id, include_folds=false)` 轮询，完成后让我继续诊断。若 submit 报 prepare 过期/已用，重新 prepare 并再次确认，不要重放旧 prepare。
+5. submit 成功后向用户报告 `job_id`、任务名、关键参数、`spec.model_id` 与剩余额度；告诉用户可以用 `model_training_result(job_id, include_folds=false)` 轮询，完成后让我继续诊断——**后续不要让用户回报 `model_id`**：用户回来说“跑完了/看结果”时，按诊断流程第 1 步用 `model_training_jobs` 自己找到该任务及其 `params.model_id`，再查 `model_training_result` 与 `model_registry_entry(model_id)`。若 submit 报 prepare 过期/已用，重新 prepare 并再次确认，不要重放旧 prepare。
 
 ## 硬约束
 
 - 诊断只读：诊断时不创建/重训/删除任务，不改注册表状态。
+- 能通过 `model_training_jobs` / `model_training_result` / `model_registry_entry` 查到的
+  `job_id`、`model_id` 自己查，不要先让用户提供；查不到或确有不唯一时再问。
 - 晋升结论只读 `promotion_context.effective` / `effective_promotion`；不要把旧
   `result.promotion` 当成单池失败或晋升结论。
 - 创建只走 `prepare_model_training_job` → 用户显式确认 → `submit_model_training_job(confirmed=true)`；服务端会拒绝未确认提交。
