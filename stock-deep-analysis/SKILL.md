@@ -36,7 +36,7 @@ prerequisites:
 | 一致预期 | `stock_earnings_consensus` | `symbol`, `lookback_days=180` | 季度 EPS/净利/营收中位数、覆盖机构数 |
 | 日线 K 线 | `stock_kline` | `symbol`, `days=60`, `adjust=qfq` | 复权 OHLCV + MA5/10/20/60、区间高低/回撤、20/60 日收益、5/20 量比；带 `as_of` / `stale_days` / `is_historical` |
 | 区间快照（可选） | `run_stock_screen` | `universe={"type":"manual","value":["600519.SH"]}`, `start/end`, `adjust=qfq`, `top_n=1` | 需要跨 20/60/120 日区间指标时用；不是主数据源 |
-| 筹码 | `chip_monitor_latest` | `symbols`, `history=20`, `include_history=true` | `count=0` 时写「无筹码数据」，不要推断 |
+| 筹码 | `chip_monitor_latest` | `symbols`, `history=20`, `include_history=true` | 优先 `cyq_chips` 明细（`source=cyq_chips`）；不在自选/持仓的票回退 `cyq_perf` 聚合（`source=cyq_perf`，无 dispersion/peak_dev/s_chip）；`count=0` 才写「无筹码数据」，不要推断 |
 | 公司事件 | `corporate_events` | `symbol`, `from/to` 最近 90 天, `min_importance=2` | 分红/回购/减持/解禁/诉讼/业绩预告等 |
 | 指数相对强弱 | `index_kline` | `ts_codes=000300.SH,000905.SH,000852.SH`, `days=60` | 与个股区间收益对比；不要直接比较点位 |
 | 市场宽度 | `market_spectrum` | `days=20` | 阳谱/阴谱，判断市场环境 |
@@ -64,7 +64,7 @@ prerequisites:
 - `stock_valuation_metrics.market.close` 可能为 null；价格用 `stock_kline.summary.latest_close`，不要用 null 推价格。
 - `stock_earnings_consensus` 是卖方预测中位数，不是公司指引；覆盖机构数少时标注样本不足。
 - `corporate_events` 的 `importance` / `direction` 来自规则引擎，属于事件线索，不等于投资结论。
-- `chip_monitor_latest` 只对自选+持仓稳定覆盖；其他股票可能为空，这是数据覆盖问题，不是「没有筹码」。
+- `chip_monitor_latest`：`source=cyq_chips` 有逐价位明细（main peak/熵/分散度）；`source=cyq_perf` 只覆盖全市场聚合指标（获利盘、成本 5/95 分位、`weight_avg`、`concentration_perf`），`dispersion`/`peak_dev`/`s_chip` 为 null，不要据此推断分布形态。`count=0` 才是确实无数据。
 - 财务指标可能来自正式财报 / 快报 / 预告；引用时说明来源，不要把预告说成已披露财报。
 
 ## 输出 rubric（深析模式）

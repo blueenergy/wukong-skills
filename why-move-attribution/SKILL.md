@@ -97,7 +97,7 @@ prerequisites:
 | 一致预期 | `stock_earnings_consensus` |
 | 公司事件 | `corporate_events` |
 | 板块/题材 | `sector_latest`、`sector_concept_tree`（检查 stale） |
-| 筹码 | `chip_monitor_latest`（覆盖不到就写“无数据”） |
+| 筹码 | `chip_monitor_latest`（`source=cyq_perf` 时只有聚合指标；`count=0` 才写“无数据”） |
 
 ## 输出契约（JSON memo）
 
@@ -134,7 +134,7 @@ prerequisites:
 - `stock_earnings_consensus` 是卖方中位数，不是公司指引；覆盖少时标注样本不足。
 - `corporate_events` 的 `importance/direction` 是规则引擎线索，不是投资结论。
 - `sector_latest`/`market_summary` 可能是缓存；检查 `stale`/`age_days`。
-- `chip_monitor_latest` 只稳定覆盖自选+持仓；空值写“无数据”，不推断。
+- `chip_monitor_latest`：`source=cyq_chips` 为逐价位明细；`source=cyq_perf` 仅有全市场聚合指标（获利盘/成本分位/集中度，`dispersion`/`peak_dev`/`s_chip` 为 null），不要推断分布形态；`count=0` 写“无数据”。
 
 ## 反模式
 

@@ -18,7 +18,7 @@ source: DSH tenant runtime; wukong-quant-read MCP; dsh-platform pack v6
 - `sector_latest`：可能 stale；先看 `stale` / `age_days`，stale 不当当日证据。
 - `stock_kline`：`days=60` 默认；120 足够；250 可能触发 spill。结果被截断时读 spill 文件，不要重复调用同一工具。
 - 东财资金流/大宗接口不稳定；`web_fetch` 同域名时通时不通。取不到就写“未取到”，不要推断。
-- `chip_monitor_latest` 只稳定覆盖自选+持仓；其他股票 `count=0` 写“无数据”。
+- `chip_monitor_latest`：显式传 `symbols` 可查任意 A 股；优先 `cyq_chips` 明细（`source=cyq_chips`），缺失时回退全市场 `cyq_perf` 聚合（`source=cyq_perf`，无 distribution/peak/熵）；`count=0` 才写“无数据”。
 - `analysis_history` / `portfolio_snapshot` 可能因 token 过期返回 401；不要因此重试多次，改用其他数据或写缺口。
 
 ## 落盘
