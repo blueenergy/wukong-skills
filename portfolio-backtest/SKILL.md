@@ -1,7 +1,7 @@
 ---
 name: portfolio-backtest
-description: 用自然语言提交组合回测（组合研究参数扫描）：解析股票池/评分/调仓/成本/regime 轴，生成网格，两段式确认后提交异步任务，再轮询进度并转复盘。需 wukong-quant-read + wukong-quant-research-actions MCP。
-version: 1.0.0
+description: 用自然语言提交组合回测（组合研究参数扫描）：可选用规则评分或模型评分（model_id + prediction set），解析股票池/评分/调仓/成本/regime 轴，生成网格，两段式确认后提交异步任务，再轮询进度并转复盘。需 wukong-quant-read + wukong-quant-research-actions MCP。
+version: 1.1.0
 author: blueenergy
 license: MIT
 metadata:
@@ -33,7 +33,7 @@ prerequisites:
 
 | 工具 | 端口 | 用途 |
 |------|------|------|
-| `portfolio_research_options` | read 3002 | 可选股票池、score columns、regime rules、默认值、周额度 |
+| `portfolio_research_options` | read 3002 | 可选股票池、score columns、可见模型与 active 预测集、regime rules、默认值、周额度 |
 | `prepare_portfolio_research` | research 3004 | 校验并返回 `prepare_id`、spec、估算行数、warnings；不建任务 |
 | `submit_portfolio_research` | research 3004 | `{prepare_id, confirmed: true}`；消费 prepare_id 并建任务 |
 | `portfolio_research_status` | read 3002 | 按 `job_id` 查排队/运行/完成状态 |
@@ -49,7 +49,9 @@ actions MCP。不要调用 `activate` / live preview / 下单相关工具。
 用户没给全参数时，先调 `portfolio_research_options`，确认：
 
 - `universe_index`：`csi1000`（默认）/ `csi2000` / `hs300` / `a500`
-- `score_column`：默认 `composite_growth_cycle_score`
+- `score_column`：默认 `composite_growth_cycle_score`；模型评分用 `model_score`
+- `models`：你有权使用的模型（自己的私有 + 平台公开）及其 `prediction_sets`
+  （只列 active；`kind=research` 用于历史研究，`kind=shadow` 用于日频预测流）
 - `quota.remaining`：本周还剩几次；为 0 就直接告知，不要 prepare
 - `limits`：单次 ≤ 200 行、≤ 10 年、单用户同时 1 个任务
 
@@ -70,9 +72,24 @@ actions MCP。不要调用 `activate` / live preview / 下单相关工具。
 | 用哪个 regime 规则 | `regime_rules`（默认 `k_slow_anchor`） |
 | 最多持 20 只 | `max_positions` |
 | 申万一级行业过滤 | `industry_l1` |
+| 用某个模型评分 / 用 chip7 模型 | `model_id` + `score_column="model_score"` |
+| 指定预测集 / research 还是 shadow | `prediction_kind` / `prediction_set_id` |
 
-必须问清楚的三件事：**股票池、起止日期、评分列**。其余可用默认值。
+必须问清楚的三件事：**股票池、起止日期、评分列**（规则列或 `model_id`）。其余可用默认值。
 如果用户说「你看着办」，用 options 里的默认值，并在 prepare 结果里明确列出。
+
+### 2.1 模型评分（v1.1）
+
+用户指定模型时：
+
+1. 从 options 的 `models` 选 `model_id`；非 owner 的私有模型不会出现（直接指定会 404）。
+2. 看该模型的 `prediction_sets`：优先 `kind=research,status=active`，日期范围要覆盖回测窗口。
+3. 只有一个 active research set 时可以省略 `prediction_set_id`；多个时必须显式指定。
+4. 研究态（`state=research`）模型只要带 active research set 就可用于研究回测，展示时标注「研究态」。
+5. 用户没指定模型、或想要的模型不在 options 里：不要猜，告知可用模型并让用户选择。
+
+模型评分的 prepare spec 里 `score_column` 会是 `model_score`，并回填解析出的
+`prediction_set_id`。仍然禁止 `score_specs` / `force` / activation。
 
 ### 3. prepare
 
@@ -133,7 +150,7 @@ submit_portfolio_research(prepare_id=<上一步的 id>, confirmed=true)
 - 未拿到用户明确确认就 submit。
 - 把 `confirmed` 默认成 true，或替用户说「他同意了」。
 - 调用 `force`、activation、live preview、下单、删除任务。
-- 使用 `model_id` / `model_score` / `score_specs`（v1 未开放）。
+- 使用 `score_specs`（自定义权重未开放）；`model_id` 只能走 v1.1 的模型评分流程。
 - 把组合回测说成「单股策略回测」或「因子回测」。
 - 把样本内结果说成「已验证 / 可以直接实盘」。
 
@@ -146,3 +163,5 @@ submit_portfolio_research(prepare_id=<上一步的 id>, confirmed=true)
 | 409 prepare 过期/已使用 | 重新 prepare，重新确认 |
 | 422 估算网格超限 | 减少 `top_n_values` / `active_caps` / regime 档位，重新 prepare |
 | 422 日期/字段错误 | 按错误信息修正，不要猜 |
+| 404 model/prediction_set not found | 私有模型/预测集不属于当前用户或不存在；不要换 id 猜，回到 options 让用户选 |
+| 422 无 active prediction set / 窗口无覆盖 | 告知模型当前没有可用预测流或日期不覆盖，建议换 set/窗口或先跑训练 |
