@@ -1,7 +1,7 @@
 ---
 name: stock-deep-analysis
 description: A股个股深度分析 — 用 MCP read 工具独立取数，输出可追溯的多空逻辑、情景与反证；支持对话式追问。
-version: 1.3.0
+version: 1.4.0
 author: blueenergy
 license: MIT
 metadata:
@@ -53,6 +53,24 @@ prerequisites:
 | 宏观驱动 | `macro_analysis` / `macro_fear` / `market_regime_breadth` |
 | 我的持仓/自选 | `portfolio_snapshot` / `user_watchlist_stocks`；注意 `data_quality.warnings` 和 stale |
 | 确定性筛股 | 转 `stock-screening` skill；不要在个股分析里拼筛选条件 |
+
+### 涨停/连板复盘（ladder 只读工具）
+
+| 工具 | 关键参数 | 用法 |
+|---|---|---|
+| `ladder_daily` | `date=YYYYMMDD`（可回看历史） | 当日涨停/跌停/炸板股、连板高度分层、板块排名与指标；每只股票带 `analysis`（标签/原因/角色字段） |
+| `ladder_narrative` | `date=YYYYMMDD` | 已缓存的涨停全景 LLM 总结（主线格局、天梯健康度、关键变化），盘后可用 |
+| `limit_up_reasoning` | `symbol`, `date=YYYYMMDD`（可选，默认该股最新一条） | 个股已有涨停/炸板 AI 归因：`analysis` 完整字段（tag/reason/core_reason/logic_chain/sector_role/leader_*/core_*/follow_basis）、`news_context` 与当日 `daily` 天梯字段 |
+
+规则：
+
+- **先复用上下文**：分析涨停股时先调 `limit_up_reasoning(symbol, date)` 读取已有归因，再按需调 `ladder_daily` / `ladder_narrative`；引用旧归因时标注日期，并指出与当前数据的分歧，不要把旧归因当事实。
+- **龙头/中军/补涨跟风必须点名**：只要提到某股是「补涨」「跟风」「跟随」「后排」「补涨接力」，必须同时给出：
+  1. 龙头：股票名称 + 代码 + 判定依据（连板高度、首封时间、封单、板块辨识度等）；
+  2. 中军：股票名称 + 代码 + 判定依据。中军口径为**同题材连板核心，或同申万二级行业成交额/市值靠前的容量票**；
+  3. 判断该股为补涨/跟风的依据（相对龙头的连板差、封板更晚、封单更小、缺乏独立催化等）。
+- **没有就明说**：数据中找不到明确龙头/中军时写「无明确龙头」/「无明确中军」并说明原因，禁止编造不存在的股票或数据。
+- **事实与推断分开**：工具返回的连板高度、封单、成交额、市值是事实；「谁是龙头/中军」的判断属于推断，必须列出所依据的字段与日期。
 
 ## 口径与新鲜度
 
@@ -153,6 +171,9 @@ prerequisites:
 
 **用户：和五粮液比呢？**
 → `stock_industry_comparison` + `stock_earnings_consensus` + 两家的 `stock_valuation_metrics`；做估值/成长/盈利质量对比；最后给相对结论与风险。
+
+**用户：688023 是信创补涨吗？龙头和中军是谁？**
+→ 先 `limit_up_reasoning(symbol="688023.SH", date=...)` 读取已有归因 → `ladder_daily(date=...)` 看板块梯队与同板块涨停/炸板 → `ladder_narrative(date=...)` 看主线；核对龙头（最高板/首封/封单）与中军（连板核心或同申万二级行业容量票，需 `stock_industry_comparison` / 成交额市值数据支撑），给名称+代码+依据；若该股确为补涨，写出补涨依据。
 
 ## 相关 skill
 
