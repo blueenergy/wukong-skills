@@ -1,6 +1,6 @@
 ---
 name: portfolio-sweep-review
-description: 复盘组合研究（参数扫描）结果：按轴归因多组参数组合的收益与回撤差异、解释差距来源、推荐参数簇并给出理由与失效条件。需 wukong-quant-read MCP。
+description: 复盘组合研究（参数扫描）结果：按轴归因多组参数组合的收益与回撤差异、解释差距来源、推荐参数簇并给出理由与失效条件。不适用于 params_hash/paper/live 组合账本（那类用 portfolio-paper-review）。需 wukong-quant-read MCP。
 version: 1.1.0
 author: blueenergy
 license: MIT
@@ -14,6 +14,11 @@ prerequisites:
 # 组合研究复盘
 
 对一次组合研究（`portfolio research` 参数扫描）跑出的多组参数组合做复盘：**先归因，再推荐**。
+
+> 边界：用户给的是 `params_hash`（如 `ba63f7d7df87`）、或者明确说 paper trading / 实盘组合
+> / 组合 lineage / 某组合为什么亏损时，**不要用本 skill**，改用 `portfolio-paper-review`
+> （`portfolio_lineages` → `portfolio_lineage_detail`）。`portfolio_research_*` 只认研究
+> 任务 UUID `job_id`，拿 `params_hash` 调用会 404。
 
 组合研究在 `stock_scores` 之上回答：因子有没有预测力、Top-N / 权重 / 成本是否合适、风控叠加能否改善回撤。它跑出的是一张网格 —— 几十到几百组参数组合，每组一条回测路径。
 
